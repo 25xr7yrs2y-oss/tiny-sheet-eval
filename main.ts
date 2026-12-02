@@ -1,173 +1,90 @@
 import * as fs from 'node:fs';
-const [V,D,N,R,A,U,C]='#VALUE! #DIV/0! #NUM! #REF! #N/A #NAME? #CIRC!'.split(' ').map(code=>Symbol(code));
-const bad=x=>typeof x==='symbol';
-function ok(x){if(bad(x))throw x;return x}
-function attempt(f,x){try{return f(x)}catch(e){if(bad(e))return e;throw e}}
-const finite=x=>ok(Number.isFinite(x)?x:N);
-const tf={__proto__:null,TRUE:true,FALSE:false};
-const S='string',B='boolean',F='number';
-const str=x=>typeof x===F?String(+x.toPrecision(15)):typeof x===B?String(x).toUpperCase():x??'';
-const bool=x=>typeof x===S?ok(tf[x.toUpperCase()]??V):x!==null&&x!==false&&x!==0;
+const [V,D,R,U,A,N,C]='#VALUE! #DIV/0! #REF! #NAME? #N/A #NUM! #CIRC!'.split(' ').map(Symbol);
+const {floor:f,trunc:t,min,max,pow}=Math,rank={number:0,string:1,boolean:2},T=x=>rank[typeof x];
+const tf={__proto__:null,TRUE:true,FALSE:false},zero=[0,'',false],up=x=>String(x).toUpperCase();
+const err=x=>typeof x==='symbol',ok=x=>{if(err(x))throw x;return x},fin=x=>ok(isFinite(x)?x:N);
+function safe(fn,x){try{return fn(x)}catch(e){if(err(e))return e;throw e}}
 function num(x){
- if(typeof x!==S)return +ok(x);
+ if(T(x)!==1)return +ok(x);
  const m=/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(%?)$/i.exec(x.trim());
  return m?+m[1]/(m[2]?100:1):ok(V);
 }
-const {floor:fl,trunc:tr,min,max,pow}=Math,zero={number:0,string:'',boolean:false};
-function order(a,b){
- a??=zero[typeof b];b??=zero[typeof a];
- if(typeof a!==typeof b)return typeof a===F||typeof b===B?-1:1;
- if(typeof a===S){a=a.toLowerCase();b=b.toLowerCase()}
- return +(a>b)-(a<b);
+const bool=x=>T(x)===1?ok(tf[up(x)]??V):x!==null&&x!==false&&x!==0;
+const str=(x,o)=>T(x)===2?up(x):o?T(x)===1?JSON.stringify(x):x.description??x:T(x)===0?String(+x.toPrecision(15)):x??'';
+function cmp(a,b){
+ a??=zero[T(b)];b??=zero[T(a)];const i=T(a),j=T(b);
+ if(i===1&&j===1){a=a.toLowerCase();b=b.toLowerCase()}
+ return i-j||+(a>b)-(a<b);
 }
-const addr=s=>+s.slice(1)*32+s.charCodeAt(0)-65;
-const row=n=>n>>5;
-const col=n=>n&31;
-// Operators, variadic calls, fixed-arity calls.
-const ops='= <> < <= > >= & + - * / ^ % SUM AVERAGE MIN MAX COUNT CONCAT IF INDEX MATCH VLOOKUP LEFT RIGHT LEN DATE YEAR MONTH DAY'.split(' ');
-const prec=[1,1,1,1,1,1,2,3,3,4,4,5,6], arity=[23,23,23,34,12,12,11,33,11,11,11];
-function parse(src,refs){
- const ts=src.match(/"(?:[^"]|"")*"|[a-z_$][\w.$]*(?::[a-z_$][\w.$]*)?|\d+(?:\.\d+)?|<>|[<>]=|\S/gi);
- let i=0;
- function expr(p=0){
-  const t=ts[i++];
-  let a;
-  if(t==='+'||t==='-')a=[t==='+'?7:8,expr(6)];
-  else if(t==='('){a=expr();i++}
-  else if(t[0]==='"')a=t.slice(1,-1).replaceAll('""','"');
-  else if(/^\d/.test(t))a=+t;
-  else if(ts[i]==='('){
-   a=[ops.indexOf(t.toUpperCase())];
-   if(ts[++i]!==')')do{a.push(expr())}while(ts[i++]===',');
-   else i++;
-  }else if(/^\$?[A-Z]\$?[1-9]\d{0,2}(?::|$)/.test(t)){
-   const [x,y]=t.replaceAll('$','').split(':').map(addr);
-   a=y===undefined?[x]:[32*min(row(x),row(y))+min(col(x),col(y)),32*max(row(x),row(y))+max(col(x),col(y))];
-   refs.push(a);
-  }else a=tf[t.toUpperCase()]??U;
-  let op;
-  while(prec[op=ops.indexOf(ts[i])]>p){i++;a=op===12?[op,a]:[op,a,expr(prec[op])]}
-  return a;
- }
- return expr();
+const id=s=>s.charCodeAt(0)-65+32*s.slice(1),col=i=>i&31,ref=x=>x[0]>=32;
+const op='= <> < > <= >= & + - * / ^ % SUM AVERAGE MIN MAX COUNT CONCAT IF INDEX MATCH VLOOKUP LEFT RIGHT LEN DATE YEAR MONTH DAY'.split(' '),p='1111112334456',ar=[24,24,24,48,12,12,4,16,4,4,4];
+function parse(s,rs){
+ const a=s.match(/"[^"]*(?:""[^"]*)*"|[\w.$]+(?::[\w.$]+)?|<>|[<>]=|\S/g);let i=0;
+ function e(k=0){
+  const x=a[i++];let v,o;
+  if(x==='('){v=e();i++}else if(x==='+'||x==='-')v=[x==='+'?7:8,e(6)];
+  else if(a[i]==='('){v=[op.indexOf(up(x))];if(a[++i]!==')')do{v.push(e())}while(a[i++]===',');else i++}
+  else if(/^\$?[A-Z]\$?[1-9]\d{0,2}(?::|$)/.test(x)){
+   const [l,h]=x.replaceAll('$','').split(':').map(id);
+   v=h?[(min(l,h)&~31)+min(col(l),col(h)),(max(l,h)&~31)+max(col(l),col(h))]:[l];rs.push(v);
+  }else v=x[0]==='"'?x.slice(1,-1).replaceAll('""','"'):/^\d/.test(x)?+x:tf[up(x)]??U;
+  while(p[o=op.indexOf(a[i])]>k){i++;v=o===12?[o,v]:[o,v,e(+p[o])]}
+  return v;
+ }return e();
 }
-
-const box=n=>n[0]>=32;
-function* cells(a,b=a){for(let i=a;i<=b;i+=col(i)===col(b)?32-col(b)+col(a):1)yield i}
-function dateSerial(y,m,d){
+function* cells([a,b=a]){for(let w=col(b-a);a<=b;a+=32)for(let i=0;i<=w;i++)yield a+i}
+function serial(y,m,d){
  if(y<1900||y>9999)throw N;
- const months=y*12+(m-1);
- y=fl(months/12);
- m=months-y*12+1;
- if(m<=2)y--;
- const era=fl(y/400);
- y-=era*400;
- // March-based years put leap day last.
- const md=fl((153*(m+(m>2?-3:9))+2)/5)+1-1;
- return 146097*era+(365*y+fl(y/4)-fl(y/100)+md)-719468+(d-1)+25569;
+ const n=y*12+(m-1);y=f(n/12);m=n-y*12+1;y-=m<=2;
+ const e=f(y/400);y-=400*e;
+ return e*146097+(365*y+f(y/4)-f(y/100)+(f((153*(m+(m>2?-3:9))+2)/5)+1-1))-719468+(d-1)+25569;
 }
-function workbook(src){
- const val=[],ast=[],edge=[],ids=[];
- for(const line of src.split('\n'))if(line){
-  const [ref,x]=line.split('\t'), i=addr(ref);
-  if(x[0]==='='){ids.push(i);ast[i]=parse(x.slice(1),edge[i]=[])}
-  else val[i]=tf[x]??(/^-?\d+(?:\.\d+)?$/.test(x)?+x:x.replace(/^'/,''));
+function book(s){
+ const v=[],a=[],r=[],ids=[],seen=[];
+ for(const [,b,x] of s.matchAll(/^([A-Z]\d+)\t([^\n]*)/gm)){
+  const i=id(b);if(x[0]==='='){ids.push(i);a[i]=parse(x.slice(1),r[i]=[])}
+  else v[i]=tf[x]??(/^-?\d+(\.\d+)?$/.test(x)?+x:x.replace(/^'/,''));
  }
- // All branches contribute dependency edges.
- for(const i of ids)edge[i]=ids.filter(j=>edge[i].some(([a,b=a])=>j>=a&&j<=b&&col(j-a)<=col(b-a)));
- const seen=[];
- for(const i of ids){
-  const reaches=j=>seen[j]!==i&&(seen[j]=i,edge[j].some(k=>k===i||reaches(k)));
-  if(reaches(i))val[i]=C;
+ for(const i of ids)r[i]=ids.filter(j=>r[i].some(([a,b=a])=>j>=a&&j<=b&&col(j-a)<=col(b-a)));
+ for(const i of ids){const dfs=j=>seen[j]!==i&&(seen[j]=i,r[j].some(k=>k===i||dfs(k)));if(dfs(i))v[i]=C}
+ const get=i=>v[i]??(i in a?v[i]=safe(run,a[i])??0:null);
+ function run(a){
+  if(!Array.isArray(a))return ok(a);
+  const [o,b,c,d]=a,x=(i=1,v)=>run(a[i]??v),n=i=>num(x(i)),k=i=>t(num(x(i,1)));
+  if(o>=32)return ok(b===undefined?get(o):V);
+  if(o<0)throw U;
+  if(o<6){const q=cmp(x(),x(2));return [!q,!!q,q<0,q>0,q<=0,q>=0][o]}
+  if(o<13){
+   if(o===6)return str(x())+str(x(2));
+   if(c===undefined)return o===7?x():o===8?-n():n()/100;
+   const u=n(),v=n(2);if(o===10&&v===0)throw D;if(o===11&&u===0&&v<=0)throw v?D:N;
+   return fin(o===11?pow(u,v):[u+v,u-v,u*v,u/v][o-7]);
+  }
+  if(o<19){
+   let r=o===18?'':0,l=0;
+   for(const p of a.slice(1))for(let v of ref(p)?Array.from(cells(p),get):[safe(run,p)]){
+    if(o===17)r+=ref(p)?T(v)===0:v!==null&&!err(safe(num,v));
+    else if(o===18)r+=str(ok(v));
+    else if(T(ok(v))===0||!ref(p)){v=num(v);if(o<15)r+=v;else if(!l||(o===15?v<r:v>r))r=v;l++}
+   }return o===13?fin(r):o===14?l?fin(r/l):ok(D):r;
+  }
+  if(a.length>5||!(ar[o-19]>>a.length&1))throw V;
+  if(o===19)return bool(x())?x(2):x(3,false);
+  if(o<=22){
+   const ix=o===20,mt=o===21,key=ix?0:x(),p=ix?b:c;if(key===null)throw A;if(!ref(p))throw V;
+   const [lo,hi=lo]=p,h=(hi-lo)>>5,w=col(hi-lo);let r=ix?k(2)-1:0,j=mt?0:k(3)-1;
+   if(ix&&d===undefined&&!h&&w){j=r;r=0}
+   const m=ix?0:mt?k(3):+bool(x(4,true));if(mt&&h&&w)throw A;ok(r<0||j<0?V:r>h||j>w?R:0);
+   if(ix)return ok(get(lo+32*r+j));
+   const step=mt&&!h?1:32;let hit=-1;
+   for(let i=lo;i<=hi;i+=step){const v=get(i);if(T(v)!==T(key))continue;const q=cmp(v,key);if(m===0){if(q)continue;hit=i;break}if(m>0?q>0:q<0)break;hit=i}
+   return hit<0?ok(A):mt?(hit-lo)/step+1:ok(get(hit+j));
+  }
+  if(o<26){const s=str(x());if(o===25)return s.length;const j=k(2);return ok(j<0?V:o===23?s.slice(0,j):s.slice(j===0?s.length:-j))}
+  const z=o===26?serial(k(1),k(2),k(3)):f(n());if(z<61||z>2958465)throw N;
+  return o===26?z:new Date((z-25569)*864e5)['getUTC'+['FullYear','Month','Date'][o-27]]()+ +(o===28);
  }
- const read=i=>val[i]??(ast[i]===undefined?null:val[i]=attempt(run,ast[i])??0);
- const int=(x=1)=>tr(num(run(x)));
- function run(node){
-  if(!Array.isArray(node))return ok(node);
-  const [op,a,b,c,d]=node;
-  if(op>=32)return ok(a===undefined?read(op):V);
-  if(op<0)throw U;
-  if(op<13){
-   if(op<6){
-    const x=order(run(a),run(b));
-    return [!x,!!x,x<0,x<=0,x>0,x>=0][op];
-   }
-   if(op===6)return str(run(a))+str(run(b));
-   const v=run(a);
-   if(b===undefined)return op===7?v:op===8?-num(v):num(v)/100;
-   const x=num(v),y=num(run(b));
-   if(op===10&&y===0)throw D;
-   if(op===11&&x===0&&y<=0)throw y?D:N;
-   return finite(op===7?x+y:op===8?x-y:op===9?x*y:op===10?x/y:pow(x,y));
-  }
-  if(op<19){
-   const g=op-13;
-   let total=g===5?'':0,n=0;
-   for(const arg of node.slice(1)){
-    const ref=box(arg);
-    for(let v of ref?Array.from(cells(...arg),read):[attempt(run,arg)]){
-     if(g===4)total+=ref?typeof v===F:v!==null&&!bad(attempt(num,v));
-     else if(g===5)total+=str(ok(v));
-     else if(typeof ok(v)===F||!ref){
-      v=num(v);
-      if(g<2)total+=v;
-      else if(!n||(g===2?v<total:v>total))total=v;
-      n++;
-     }
-    }
-   }
-   if(g===1)return n?finite(total/n):ok(D);
-   return g===0?finite(total):total;
-  }
-  const limit=arity[op-19],n=node.length-1;
-  if(n<tr(limit/10)||n>limit%10)throw V;
-  if(op===19)return bool(run(a))?run(b):run(c??false);
-  if(op<=22){
-   const ix=op===20,match=op===21;
-   const key=ix?0:run(a),ref=ix?a:b;
-   if(key===null)throw A;
-   if(!box(ref))throw V;
-   const [lo,hi=lo]=ref,h=row(hi-lo),w=col(hi-lo);
-   let r=ix?int(b)-1:0,k=match?0:int(c)-1;
-   if(ix&&c===undefined&&!h&&w){k=r;r=0}
-   const mode=ix?0:match?int(c):+bool(run(d??true));
-   if(match&&h&&w)throw A;
-   if(k<0||r<0)throw V;
-   if(k>w||r>h)throw R;
-   if(ix)return ok(read(lo+32*r+k));
-   const step=match&&!h?1:32;
-   let found=-1;
-   for(let j=lo;j<=hi;j+=step){
-    const v=read(j);
-    if(typeof v!==typeof key)continue;
-    const cmp=order(v,key);
-    if(mode===0){if(cmp)continue}
-    else if(mode>0?cmp>0:cmp<0)break;
-    found=j;
-    if(mode===0)break;
-   }
-   if(found<0)throw A;
-   return match?(found-lo)/step+1:ok(read(found+k));
-  }
-  if(op<=25){
-   const s=str(run(a));
-   if(op===25)return s.length;
-   const k=int(b);
-   return ok(k<0?V:op===23?s.slice(0,k):s.slice(k===0?s.length:-k));
-  }
-  const serial=op===26?dateSerial(int(a),int(b),int(c)):fl(num(run(a)));
-  if(serial<61||serial>2958465)throw N;
-  if(op===26)return serial;
-  return new Date((serial-25569)*864e5)['getUTC'+['FullYear','Month','Date'][op-27]]()+ +(op===28);
- }
- return ids.map(i=>{
-  const v=read(i),text=bad(v)?v.description:typeof v===B?str(v):typeof v===S?JSON.stringify(v):v;
-  return String.fromCharCode(65+col(i))+row(i)+'\t'+text+'\n';
- }).join('');
+ return ids.map(i=>String.fromCharCode(65+col(i))+(i>>5)+'\t'+str(get(i),1)+'\n').join('');
 }
-const {MAKEFUN_INPUT_DIR:input='/input',MAKEFUN_OUTPUT_DIR:output='/output'}=process.env;
-for(const id of fs.readdirSync(input)){
- const dir=output+'/'+id;
- fs.mkdirSync(dir,{recursive:true});
- fs.writeFileSync(dir+'/values.txt',workbook(fs.readFileSync(input+'/'+id+'/workbook.txt','utf8')));
-}
+const {MAKEFUN_INPUT_DIR:I='/input',MAKEFUN_OUTPUT_DIR:O='/output'}=process.env;
+for(const i of fs.readdirSync(I)){const o=O+'/'+i;fs.mkdirSync(o,{recursive:true});fs.writeFileSync(o+'/values.txt',book(fs.readFileSync(I+'/'+i+'/workbook.txt','utf8')))}
